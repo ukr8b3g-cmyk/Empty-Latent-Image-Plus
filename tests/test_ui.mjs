@@ -487,3 +487,93 @@ test("network failure restores mutation buttons and keeps the cached preset", as
     assert.deepEqual([node.widget("width").value, node.widget("height").value], [1001, 1003]);
   } finally { fetchOverride = null; }
 });
+
+function setPresetWidget(node, name, value) {
+  const widget = node.widget(name);
+  widget.value = value;
+  widget.callback(value);
+}
+
+test("generated preset name follows both dimensions and swaps without selecting another preset", async () => {
+  const node = new Node(true);
+  await new Promise(setImmediate);
+  const selected = node.widget("preset_select").value;
+  assert.equal(node.widget("preset_name").value, "512x512");
+  setPresetWidget(node, "width", 1088);
+  setPresetWidget(node, "height", 1456);
+  assert.equal(node.widget("preset_name").value, "1088x1456");
+  setPresetWidget(node, "swap_wh", true);
+  assert.equal(node.widget("preset_name").value, "1456x1088");
+  assert.equal(node.widget("preset_select").value, selected);
+  setPresetWidget(node, "swap_wh", false);
+  assert.equal(node.widget("preset_name").value, "1088x1456");
+});
+
+test("auto name follows loaded dimensions without changing the saved key", async () => {
+  const previous = presets;
+  presets = { "old portrait": { width: 1089, height: 1455, batch_size: 2 } };
+  try {
+    const node = new Node();
+    await new Promise(setImmediate);
+    assert.equal(node.widget("preset_select").value, "old portrait");
+    assert.equal(node.widget("preset_name").value, "512x512");
+    node.widget("preset_load").callback();
+    assert.equal(node.widget("preset_name").value, "1088x1456");
+    assert.equal(node.widget("preset_select").value, "old portrait");
+    setPresetWidget(node, "swap_wh", true);
+    assert.equal(node.widget("preset_name").value, "1456x1088");
+    await node.widget("preset_save").callback();
+    assert.equal(requests.at(-1).body.name, "1456x1088");
+    assert.deepEqual(presets["old portrait"], { width: 1089, height: 1455, batch_size: 2 });
+  } finally {
+    presets = previous;
+  }
+});
+
+test("legacy bare size label follows current dimensions while a custom name is retained", async () => {
+  const previous = presets;
+  presets = { "1088×1456": { width: 1088, height: 1456, batch_size: 1 } };
+  try {
+    for (const [name, expected] of [["1088×1456", "1456x1088"], ["MOSS 1088×1456", "MOSS 1088×1456"]]) {
+      const data = legacy();
+      data.widgets_values[0] = 1456;
+      data.widgets_values[1] = 1088;
+      data.widgets_values[5] = "1088×1456";
+      data.widgets_values[6] = name;
+      data.properties.empty_latent_image_plus.selected = "1088×1456";
+      const node = new Node();
+      node.configure(data);
+      await new Promise(setImmediate);
+      assert.equal(node.widget("preset_name").value, expected);
+      assert.equal(node.widget("preset_select").value, "1088×1456");
+    }
+  } finally {
+    presets = previous;
+  }
+});
+
+test("typed names survive size edits, Load, and serialization until cleared", async () => {
+  const previous = presets;
+  presets = { landscape: { width: 1280, height: 768, batch_size: 1 } };
+  try {
+    const node = new Node();
+    await new Promise(setImmediate);
+    setPresetWidget(node, "preset_name", "MOSS");
+    setPresetWidget(node, "width", 1456);
+    setPresetWidget(node, "swap_wh", true);
+    setPresetWidget(node, "preset_select", "landscape");
+    node.widget("preset_load").callback();
+    assert.equal(node.widget("preset_name").value, "MOSS");
+    setPresetWidget(node, "preset_name", "1024x576");
+    const restored = new Node();
+    restored.configure(node.serialize());
+    setPresetWidget(restored, "width", 832);
+    assert.equal(restored.widget("preset_name").value, "1024x576");
+    setPresetWidget(restored, "preset_name", "");
+    assert.equal(restored.widget("preset_name").value, "832x768");
+    setPresetWidget(restored, "height", 960);
+    assert.equal(restored.widget("preset_name").value, "832x960");
+  } finally {
+    presets = previous;
+  }
+});

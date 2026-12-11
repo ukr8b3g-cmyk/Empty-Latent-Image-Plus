@@ -129,6 +129,7 @@ function installPlusWidgets(node) {
   const state = Object.assign({
     presets: {},
     selected: "",
+    autoPresetName: true,
     userPresetOpen: false,
     advancedOpen: false,
     manualFormat: DEFAULT_FORMAT,
@@ -142,6 +143,7 @@ function installPlusWidgets(node) {
     node.properties = node.properties || {};
     node.properties.empty_latent_image_plus = {
       selected: state.selected || presetSelect?.value || "",
+      autoPresetName: state.autoPresetName,
       userPresetOpen: !!state.userPresetOpen,
       advancedOpen: !!state.advancedOpen,
       manualFormat: state.manualFormat,
@@ -182,7 +184,11 @@ function installPlusWidgets(node) {
   }, { values: [] });
   presetSelect.__elipName = "preset_select";
 
-  const presetName = node.addWidget("text", "Name", "", () => {});
+  const presetName = node.addWidget("text", "Name", "", (value) => {
+    state.autoPresetName = !String(value ?? "").trim();
+    updatePresetName();
+    persistState();
+  });
   presetName.__elipName = "preset_name";
 
   const saveBtn = node.addWidget("button", "Save", null, async () => {
@@ -247,6 +253,17 @@ function installPlusWidgets(node) {
   const userWidgets = [presetSelect, presetName, saveBtn, loadBtn, deleteBtn];
   const advancedWidgets = [sizeStep, clampOnLoad, showInfo, infoWidget];
 
+  function updatePresetName() {
+    if (!state.autoPresetName) return;
+    const width = clampInt(getWidget(node, "width")?.value, 16, 16384, 512);
+    const height = clampInt(getWidget(node, "height")?.value, 16, 16384, 512);
+    const name = width + "x" + height;
+    if (presetName.value !== name) {
+      presetName.value = name;
+      markDirty();
+    }
+  }
+
   function updateInfo() {
     if (infoWidget) {
       const format = getWidget(node, "latent_type")?.value || DEFAULT_FORMAT;
@@ -295,7 +312,12 @@ function installPlusWidgets(node) {
     }
     if (!this.inputs?.some((input) => input.name === "model")) this.addInput("model", "MODEL");
     oldOnConfigure?.apply(this, arguments);
-    Object.assign(state, this.properties?.empty_latent_image_plus || {});
+    const restored = this.properties?.empty_latent_image_plus;
+    Object.assign(state, restored || {});
+    const name = String(presetName.value ?? "").trim();
+    // Legacy workflows did not distinguish typed names from size labels.
+    state.autoPresetName = !name || (restored?.autoPresetName ?? /^\d+\s*[x×]\s*\d+$/i.test(name));
+    updatePresetName();
     // A workflow already saved in Auto must keep its remembered manual mode.
     syncModelConnection();
     applyFolding();
@@ -378,10 +400,12 @@ function installPlusWidgets(node) {
         if (name === "batch_size" && asInt(value, 1) < 1) w.value = 1;
         updateInfo();
         oldCb?.apply(this, arguments);
+        if (name !== "batch_size" && !app.configuringGraph) updatePresetName();
       };
     }
   }
 
+  updatePresetName();
   syncModelConnection();
   applyFolding();
   refreshPresetList();
